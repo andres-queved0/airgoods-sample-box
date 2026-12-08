@@ -681,6 +681,7 @@ function renderCart() {
   $("stores").classList.toggle("on", n > 0);
   $("perishable").classList.toggle("on", state.perishable > 0);
   $("bar").classList.toggle("show", L.length > 0 && !$("scrim").classList.contains("show"));
+  if (!$("dTotal") || !$("lines")) return; // drawer shows the "Booking received" message
   $("dTotal").textContent = money(total);
   $("lines").innerHTML = L.length ? L.map((l) => `<div class="line"><div><strong>${esc(l.name)}</strong><small>${esc(l.sub)}</small></div><div class="r"><strong>${money(l.price)}</strong><button class="rm" data-k="${l.key}">Remove</button></div></div>`).join("")
     : '<p style="color:var(--muted);font-size:14px">Nothing added yet.</p>';
@@ -711,7 +712,8 @@ $("sponBtn").addEventListener("click", () => { state.sponsored = !state.sponsore
 $("chips").addEventListener("click", (e) => { const b = e.target.closest("[data-n]"); if (b) { state.flyer = +b.dataset.n; renderChips(); renderCart(); } });
 $("lines").addEventListener("click", (e) => { const b = e.target.closest("[data-k]"); if (!b) return; const k = b.dataset.k; if (k === "flyer") state.flyer = 0; else if (k === "per") state.perishable = 0; else if (k === "spon") state.sponsored = false; else if (k[0] === "c") state.custom.splice(+k.slice(1), 1); else state.sel.delete(+k.slice(1)); renderAll(); });
 const open = () => { $("scrim").classList.add("show"); renderCart(); };
-const close = () => { $("scrim").classList.remove("show"); renderCart(); };
+let booked = false;
+const close = () => { if (booked) { location.reload(); return; } $("scrim").classList.remove("show"); renderCart(); };
 $("openTop").onclick = open; $("openBar").onclick = open; $("close").onclick = close;
 $("scrim").addEventListener("click", (e) => { if (e.target === $("scrim")) close(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("scrim").classList.contains("show")) close(); });
@@ -748,6 +750,7 @@ $("form").addEventListener("submit", async (e) => {
       sponsored_spot: booking.sponsored_spot, flyer_boxes: booking.flyer_boxes }); } catch (e) {}
     if (BOOKING_URL) await fetch(BOOKING_URL, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(booking) });
     else console.log("Booking (not sent, no sheet connected yet):", booking);
+    booked = true;
     $("drawerBody").innerHTML = `<div class="done"><strong>Booking received</strong>We'll email your invoice to ${esc(booking.email)} within one business day. Your spots are held once it's paid.</div>`;
     state.sel.clear(); state.custom = []; state.flyer = 0; state.sponsored = false; state.perishable = 0; renderGrid(); renderChips(); renderSpon(); renderPer(); $("count").textContent = "0";
   } catch (err) {
