@@ -470,6 +470,16 @@ main.wrap{padding-top:28px}
 .qc figcaption>span.qa-i{display:grid!important;place-items:center;color:#fff!important;font-size:18px!important;font-weight:500;line-height:1}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 </style>
+<script>
+!function(t,e){var o,n,p,r;e.__SV||(window.posthog=e,e._i=[],e.init=function(i,s,a){function g(t,e){var o=e.split(".");2==o.length&&(t=t[o[0]],e=o[1]),t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}}(p=t.createElement("script")).type="text/javascript",p.crossOrigin="anonymous",p.async=!0,p.src=s.api_host.replace(".i.posthog.com","-assets.i.posthog.com")+"/static/array.js",(r=t.getElementsByTagName("script")[0]).parentNode.insertBefore(p,r);var u=e;for(void 0!==a?u=e[a]=[]:a="posthog",u.people=u.people||[],u.toString=function(t){var e="posthog";return"posthog"!==a&&(e+="."+a),t||(e+=" (stub)"),e},u.people.toString=function(){return u.toString(1)+".people (stub)"},o="capture identify alias people.set people.set_once set_config register register_once unregister opt_out_capturing has_opted_out_capturing opt_in_capturing reset isFeatureEnabled onFeatureFlags getFeatureFlag getFeatureFlagPayload reloadFeatureFlags group getSurveys onSessionId".split(" "),n=0;n<o.length;n++)g(u,o[n]);e._i.push([i,s,a])},e.__SV=1)}(document,window.posthog||[]);
+posthog.init("phc_IBWhNVCtrfUAV5DlJ4C3G9kn6q5wD088LJ0leldTi7K", { api_host: "https://us.i.posthog.com", person_profiles: "identified_only" });
+// Tag every event from this page so it's easy to filter in PostHog
+(function () {
+  var q = new URLSearchParams(location.search), props = { page: "sample_box_placements" };
+  ["brand", "supplier", "type"].forEach(function (k) { if (q.get(k)) props["link_" + k] = q.get(k); });
+  posthog.register(props);
+})();
+</script>
 </head>
 <body>
 <header class="top"><div class="wrap">
@@ -730,6 +740,12 @@ $("form").addEventListener("submit", async (e) => {
   };
   $("submit").disabled = true; $("submit").textContent = "Submitting…";
   try {
+    ["utm_source", "utm_medium", "utm_campaign", "utm_content"].forEach((k) => { booking[k] = params.get(k) || ""; });
+    try { posthog.capture("sample_box_booking_submitted", {
+      brand: booking.brand, supplier_id: booking.supplier_id, email: booking.email, total: booking.total,
+      brand_type: booking.brand_type, store_count: booking.stores.length, custom_store_count: booking.custom_stores.length,
+      store_ids: booking.stores.map((s) => s.store_id), perishable_matches: booking.perishable_matches,
+      sponsored_spot: booking.sponsored_spot, flyer_boxes: booking.flyer_boxes }); } catch (e) {}
     if (BOOKING_URL) await fetch(BOOKING_URL, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(booking) });
     else console.log("Booking (not sent, no sheet connected yet):", booking);
     $("drawerBody").innerHTML = `<div class="done"><strong>Booking received</strong>We'll email your invoice to ${esc(booking.email)} within one business day. Your spots are held once it's paid.</div>`;
