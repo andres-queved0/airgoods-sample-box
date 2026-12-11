@@ -1,0 +1,106 @@
+# Every time index.html is uploaded, this waits for samples.airgoods.com to update,
+# then fills out the real booking form like a brand would:
+#   reserves the first store, enters Test / Test / Test@test.com, and submits.
+# If the booking doesn't actually get sent to the Google Sheet, the run fails and GitHub emails you.
+# Each run adds one row to the sheet with brand "Test". Ignore or delete those rows.
+name: Test booking form
+
+on:
+  push:
+    paths:
+      - "index.html"
+  workflow_dispatch: # lets you run it by hand: Actions tab > Test booking form > Run workflow
+
+jobs:
+  test-form:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wait for samples.airgoods.com to show the new upload
+        run: |
+          want=$(sha256sum index.html | cut -d' ' -f1)
+          for i in $(seq 1 30); do
+            curl -sfL "https://samples.airgoods.com/?check=$(date +%s)" -o live.html || true
+            if [ -f live.html ] && [ "$(sha256sum live.html | cut -d' ' -f1)" = "$want" ]; then
+              echo "Live page is updated."; exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::samples.airgoods.com still doesn't show the new upload after 10 minutes."
+          exit 1
+
+      - name: Install the test browser
+        run: |
+          npm init -y >/dev/null
+          npm install playwright@1 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+
+      - name: Fill out and submit the form on samples.airgoods.com
+        run: |
+          cat > form-test.js <<'TESTSCRIPT'
+          // Fills out and submits the real booking form on samples.airgoods.com, like a brand would.
+          // Passes only if the page actually sends the booking to the Google Sheet script.
+          // Usage: node form-test.js [page URL]   (DRY_RUN=1 blocks the send, for local testing)
+          const { chromium } = require("playwright");
+
+          const PAGE = process.argv[2] || `https://samples.airgoods.com/?brand=Test&check=${Date.now()}`;
+          const DRY_RUN = process.env.DRY_RUN === "1";
+
+          function fail(msg) {
+            console.log(`::error::${msg}`);
+            process.exit(1);
+          }
+
+          (async () => {
+            const browser = await chromium.launch();
+            const page = await browser.newPage();
+            let sent = null;
+
+            page.on("request", (r) => {
+              if (r.method() === "POST" && r.url().startsWith("https://script.google.com/macros/s/")) sent = r.postData();
+            });
+            if (DRY_RUN) await page.route("https://script.google.com/**", (route) => route.fulfill({ status: 200, body: "ok" }));
+
+            console.log(`Opening ${PAGE}`);
+            await page.goto(PAGE, { waitUntil: "load", timeout: 60000 });
+
+            // 1. Reserve the first store on the page
+            const first = page.locator("#grid button[data-id]").first();
+            await first.waitFor({ timeout: 20000 }).catch(() => fail("Couldn't find any 'Reserve spot' buttons on the page."));
+            const storeName = await first.locator("xpath=ancestor::article//h3").innerText();
+            await first.click();
+            console.log(`Reserved: ${storeName}`);
+
+            // 2. Open the booking drawer and fill it in
+            await page.click("#openBar").catch(() => page.click("#openTop"));
+            await page.fill("#brand", "Test");
+            await page.fill('input[name="name"]', "Test");
+            await page.fill('input[name="email"]', "Test@test.com");
+            await page.check('input[name="agree"]');
+
+            // 3. Submit
+            await page.click("#submit");
+            await page.waitForSelector(".done", { timeout: 20000 }).catch(async () => {
+              const err = await page.locator("#err").innerText().catch(() => "");
+              fail(`The form didn't show 'Booking received' after submitting. ${err}`);
+            });
+            await page.waitForTimeout(3000);
+
+            // 4. The important part: did the booking actually leave the page and go to the sheet?
+            if (!sent) fail("The page said 'Booking received' but sent NOTHING to the Google Sheet. Bookings are being lost!");
+            const b = JSON.parse(sent);
+            if (b.brand !== "Test" || !b.stores || !b.stores.length) fail(`The booking sent to the sheet looks wrong: ${sent.slice(0, 300)}`);
+            console.log(`Booking sent to the sheet: brand=${b.brand}, store=${b.stores[0].name}, total=$${b.total}`);
+
+            // 5. Check PostHog is on the page
+            const ph = await page.evaluate(() => typeof window.posthog !== "undefined" && !!window.posthog.capture);
+            if (!ph) fail("PostHog isn't loaded on the page, so visits and submissions won't be tracked.");
+            console.log("PostHog is loaded.");
+
+            console.log(DRY_RUN ? "PASS (dry run, nothing sent to the sheet)" : "PASS: a 'Test' row should now be in the Sample Box Bookings sheet.");
+            await browser.close();
+          })().catch((e) => fail(`Test crashed: ${e.message}`));
+          TESTSCRIPT
+          node form-test.js
